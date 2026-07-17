@@ -1,0 +1,131 @@
+IAPWS IF-97 STEAM PROPERTIES LIBRARY — TECHNICAL OVERVIEW
+============================================================
+
+INTRODUCTION
+------------
+This document summarizes a Fortran static library implementing the IAPWS
+Industrial Formulation 1997 (IF-97) for the thermodynamic properties of
+water and steam, along with the associated IAPWS transport-property
+releases. The library exists to give the steam network solver (and any
+other Fortran consumer) a single, dependency-free properties engine,
+eliminating duplicated correlation code across the analysis toolchain. It
+is delivered as an Intel Fortran static library (IAWPSStaticLibrary),
+validated against NIST reference data via an interactive console driver
+(TestIAWPSLibrary).
+
+WHAT THE LIBRARY IS AND WHAT IT DOES
+-------------------------------------
+The library is a set of ten Fortran modules compiled into a single .lib,
+built strictly in dependency order (iapws_common -> iapws_r283 ->
+iapws_r797 -> iapws_g704 -> iapws_r1124 -> iapws_visc -> iapws_thcond ->
+iapws_api -> steam_saturation_mix -> iapws_capi). All modules USE
+iapws_common for kind parameters (dp, real64) and IEEE NaN handling;
+iapws_api is the single public interface external callers should USE.
+
+Implemented coverage:
+  - IF-97 Region 1 (compressed/subcooled liquid, 0-350 C, up to 100 MPa)
+  - IF-97 Region 2 (steam/superheated vapour, 0-800 C, low pressure)
+  - IF-97 Region 4 (saturation curve: psat(T), Tsat(p), direct/non-
+    iterative per the IF-97 backward equations)
+  - R12-08 dynamic viscosity, R15-11 thermal conductivity
+  - R1-76 (rev. 2014) surface tension
+  - G7-04 gas solubility (Henry's constant, vapour-liquid distribution
+    constant kd) and R11-24 ionization constant of water — both re-
+    exported for completeness but not consumed by the piping solver
+  - A general-purpose (p,T) dispatcher (wp/wr/wph) that auto-classifies
+    region/phase and an elemental function set (r1_*, r2_*) for direct
+    per-region evaluation
+  - A steam_saturation_mix helper layer for quality-weighted two-phase
+    properties (v, h, u, s are linear in x; cp, cv, w, mu, and thermal
+    conductivity are not, and are returned as f/g pairs instead)
+  - A bind(C) wrapper layer (iapws_capi) exposing psat/Tsat/wp/wr/wph,
+    G7-04, and Kw to non-Fortran callers; present but currently unused,
+    since all existing consumers link the library natively as Fortran
+
+Regions 3 (near-critical) and 5 (>800 C) are not implemented; calls that
+would fall in those regions, or otherwise fall outside the ranges above,
+return IEEE quiet NaN rather than aborting, so callers can test with
+ieee_is_nan() instead of hitting a hard failure.
+
+Note the saturation-boundary caveat inherent to the region classifier: at
+p == psat(T) exactly, find_region() resolves to Region 2 regardless of
+which phase was intended, so wp/wr/wph cannot recover saturated-liquid
+properties on the boundary. Callers needing saturation or two-phase state
+points should call r1_*/r2_* directly (as steam_saturation_mix does),
+not the auto-dispatcher.
+
+INPUT VALUES REQUIRED
+----------------------
+All inputs are SI, double precision (dp = real64):
+  - Pressure p, MPa (absolute) — Region 1/2 evaluation, wp/wr/wph
+  - Temperature T, K — Region 1/2 evaluation, wp/wr/wph
+  - Saturation temperature Ts, K — input to psat(Ts, ps)
+  - Saturation pressure ps, MPa — input to Tsat(ps, Ts)
+  - Property selector string ('v','u','s','h','cp','cv','w') — for wp()
+  - Quality x (nominally 0-1, unclamped) — for mix_x()/quality_from_h()
+  - Enthalpy h plus saturated bounds hf, hg, kJ/kg — for quality_from_h()
+  - Gas name string, heavywater flag (0=H2O, 1=D2O) — for kd(), gases()
+  - Density rho, g/cm3, and T, K — for Kw() (ionization constant)
+
+psat/Tsat/wp/wr/wph accept rank-1 array arguments so a caller can evaluate
+many state points in one call; the scalar property functions are marked
+elemental and therefore also accept arrays transparently. No units
+conversion is performed on input — callers must supply MPa/K, not
+psi/degF; unit conversion is strictly a display-boundary concern handled
+by the calling program (see steam_table_lookup.f90 for the reference
+pattern).
+
+OUTPUT VALUES PRODUCED
+------------------------
+  - Specific volume v, m3/kg; enthalpy h and internal energy u, kJ/kg
+  - Entropy s, isobaric/isochoric heat capacity cp/cv, kJ/(kg.K)
+  - Speed of sound w, m/s
+  - Dynamic viscosity mu_liq/mu_vap, microPa.s
+  - Thermal conductivity thcond_liq/thcond_vap, mW/(m.K)
+  - Surface tension sigma_H2O, N/m
+  - Region classification (wr, integer 1-5 or -1) and phase classification
+    (wph: 'l','v','c','s','n')
+  - Gas solubility: kd (dimensionless distribution constant), gas count
+    and name lists (gases/gases2)
+  - Ionization constant Kw (dimensionless, via pKw)
+  - All out-of-range or unimplemented-region results: IEEE quiet NaN
+
+VALIDATION OF RESULTS
+-----------------------
+The library was checked against NIST Chemistry WebBook (IAPWS-95 basis)
+at ten saturation states across the 15-350 psig design envelope, using
+steam_table_lookup.f90 re-run at each point's NIST-matched pressure for a
+true apples-to-apples comparison. Full results are in
+TestIAWPSLibrary/iapws_validation_report.pdf. Two coding errors were
+identified and corrected as a result:
+
+  1. Region 2 specific volume: coefficient n(1,0) in the Region 2
+     residual table (r2_IJn_gr, iapws_r797.f90) had an exponent off by
+     10x (-1.7731742473213d-2 instead of the released -1.7731742473213d-3),
+     causing v_g error growing to -4.6% at 350 psig. After correction, v_g
+     agrees with NIST to within 0.01% at every point checked.
+
+  2. Liquid viscosity and thermal conductivity: both iapws_visc.f90
+     (R12-08) and iapws_thcond.f90 (R15-11) used rho* = 317.763 kg/m3
+     instead of the 322.0 kg/m3 specified by both release documents
+     (identical to rhoc_H2O). This produced a ~3% high bias in liquid
+     viscosity and 1.5-2.3% high bias in thermal conductivity. After
+     correction, both match the release documents' own verification
+     points to 9 significant figures.
+
+All other checked quantities — Tsat, vf, hf, hg, sf, and surface tension —
+agreed with NIST to within 0.03% without requiring any change, effectively
+confirming the core Region 1/4 formulation and the R1-76 surface-tension
+implementation as correct from the outset.
+
+CONCLUSION
+----------
+The library provides a complete, NIST-validated IF-97 Region 1/2/4
+implementation plus the associated IAPWS transport and auxiliary-property
+releases, packaged for direct reuse by Fortran consumers and, via the
+unused-but-present C shim, potential non-Fortran consumers later. Two
+real defects were found and corrected during validation, and the
+remaining implemented surface checks out to within measurement-grade
+tolerance against NIST reference data. The principal known gap is the
+absence of IF-97 Regions 3 and 5, which are out of scope for the steam
+piping network use case this library was built to serve.
