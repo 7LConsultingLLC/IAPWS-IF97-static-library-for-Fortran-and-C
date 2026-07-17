@@ -2,19 +2,19 @@ IAPWS IF-97 STEAM PROPERTIES LIBRARY — TECHNICAL OVERVIEW
 ============================================================
 
 INTRODUCTION
-------------
+
 This document summarizes a Fortran static library implementing the IAPWS
 Industrial Formulation 1997 (IF-97) for the thermodynamic properties of
 water and steam, along with the associated IAPWS transport-property
-releases. The library exists to give the steam network solver (and any
-other Fortran consumer) a single, dependency-free properties engine,
+releases. The library exists to give  any
+Fortran  or C consumer a single, dependency-free properties engine,
 eliminating duplicated correlation code across the analysis toolchain. It
 is delivered as an Intel Fortran static library (IAWPSStaticLibrary),
 validated against NIST reference data via an interactive console driver
 (TestIAWPSLibrary).
 
 WHAT THE LIBRARY IS AND WHAT IT DOES
--------------------------------------
+
 The library is a set of ten Fortran modules compiled into a single .lib,
 built strictly in dependency order (iapws_common -> iapws_r283 ->
 iapws_r797 -> iapws_g704 -> iapws_r1124 -> iapws_visc -> iapws_thcond ->
@@ -55,7 +55,7 @@ points should call r1_*/r2_* directly (as steam_saturation_mix does),
 not the auto-dispatcher.
 
 INPUT VALUES REQUIRED
-----------------------
+
 All inputs are SI, double precision (dp = real64):
   - Pressure p, MPa (absolute) — Region 1/2 evaluation, wp/wr/wph
   - Temperature T, K — Region 1/2 evaluation, wp/wr/wph
@@ -76,7 +76,7 @@ by the calling program (see steam_table_lookup.f90 for the reference
 pattern).
 
 OUTPUT VALUES PRODUCED
-------------------------
+
   - Specific volume v, m3/kg; enthalpy h and internal energy u, kJ/kg
   - Entropy s, isobaric/isochoric heat capacity cp/cv, kJ/(kg.K)
   - Speed of sound w, m/s
@@ -91,7 +91,7 @@ OUTPUT VALUES PRODUCED
   - All out-of-range or unimplemented-region results: IEEE quiet NaN
 
 VALIDATION OF RESULTS
------------------------
+
 The library was checked against NIST Chemistry WebBook (IAPWS-95 basis)
 at ten saturation states across the 15-350 psig design envelope, using
 steam_table_lookup.f90 re-run at each point's NIST-matched pressure for a
@@ -119,7 +119,7 @@ confirming the core Region 1/4 formulation and the R1-76 surface-tension
 implementation as correct from the outset.
 
 CONCLUSION
-----------
+
 The library provides a complete, NIST-validated IF-97 Region 1/2/4
 implementation plus the associated IAPWS transport and auxiliary-property
 releases, packaged for direct reuse by Fortran consumers and, via the
@@ -127,5 +127,4 @@ unused-but-present C shim, potential non-Fortran consumers later. Two
 real defects were found and corrected during validation, and the
 remaining implemented surface checks out to within measurement-grade
 tolerance against NIST reference data. The principal known gap is the
-absence of IF-97 Regions 3 and 5, which are out of scope for the steam
-piping network use case this library was built to serve.
+absence of IF-97 Regions 3 and 5, which are out of scope.
